@@ -6,7 +6,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import (
     APP_NAME,
-    APP_VERSION
+    APP_VERSION,
+    CORS_ORIGINS,
 )
 
 from app.routers.analysis import router as analysis_router
@@ -35,11 +36,9 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://rrb.digialm.com",
-    ],
+    allow_origins=list(CORS_ORIGINS),
     allow_credentials=False,
-    allow_methods=["POST"],
+    allow_methods=["GET", "POST"],
     allow_headers=["Content-Type"],
 )
 
@@ -77,7 +76,11 @@ def home():
 
             "analyze_html": "/analyze/html",
 
-            "download_csv": "/analyze/csv"
+            "download_csv": "/analyze/csv",
+            "download_html": "/download-html",
+            "analyze_saved_html": "/analyze-saved/{filename}",
+            "download_saved_html": "/saved-html/{filename}",
+            "download_and_analyze": "/download-and-analyze"
 
         }
 
