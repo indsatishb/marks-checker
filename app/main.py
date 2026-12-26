@@ -2,6 +2,7 @@
 # app/main.py
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.core.config import (
     APP_NAME,
@@ -32,6 +33,15 @@ app = FastAPI(
 
 )
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "https://rrb.digialm.com",
+    ],
+    allow_credentials=False,
+    allow_methods=["POST"],
+    allow_headers=["Content-Type"],
+)
 
 # ==================================================
 # ROUTERS
