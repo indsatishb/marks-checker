@@ -1,0 +1,94 @@
+
+# app/main.py
+
+from fastapi import FastAPI
+
+from app.core.config import (
+    APP_NAME,
+    APP_VERSION
+)
+
+from app.routers.analysis import router as analysis_router
+
+
+app = FastAPI(
+
+    title=APP_NAME,
+
+    description="""
+    RRB Digialm Answer Key Marks Checker API.
+
+    Features:
+    - Analyze Digialm answer key URLs
+    - Upload HTML answer keys
+    - Correct / Wrong / Skipped detection
+    - Section-wise marks calculation
+    - Question-wise answer analysis
+    - Negative marking
+    - CSV report download
+    """,
+
+    version=APP_VERSION
+
+)
+
+
+# ==================================================
+# ROUTERS
+# ==================================================
+
+app.include_router(analysis_router)
+
+
+# ==================================================
+# HOME
+# ==================================================
+
+@app.get("/", tags=["General"])
+def home():
+
+    return {
+
+        "success": True,
+
+        "message": "RRB Marks Checker API is running",
+
+        "version": APP_VERSION,
+
+        "documentation": "/docs",
+
+        "endpoints": {
+
+            "health": "/health",
+
+            "analyze_url": "/analyze/url",
+
+            "analyze_file": "/analyze/file",
+
+            "analyze_html": "/analyze/html",
+
+            "download_csv": "/analyze/csv"
+
+        }
+
+    }
+
+
+# ==================================================
+# HEALTH CHECK
+# ==================================================
+
+@app.get("/health", tags=["General"])
+def health():
+
+    return {
+
+        "success": True,
+
+        "status": "healthy",
+
+        "service": APP_NAME,
+
+        "version": APP_VERSION
+
+    }
