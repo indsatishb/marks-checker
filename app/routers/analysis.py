@@ -1,30 +1,28 @@
 
 # app/routers/analysis.py
 
+import re
+import socket
+import ipaddress
+import requests
 import csv
 import io
-import ipaddress
-import socket
 
-import requests
-
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 from fastapi import (
     APIRouter,
     HTTPException,
+    Query,
     UploadFile,
-    File,
-    Query
+    File
 )
 
 from fastapi.responses import StreamingResponse
-
 from pydantic import BaseModel, Field
 
 from app.core.config import (
     ALLOWED_HOST,
-    HEADERS,
     REQUEST_TIMEOUT,
     MAX_FILE_SIZE
 )
@@ -35,67 +33,154 @@ from app.services.checker import (
 )
 
 
-router = APIRouter(
-    prefix="/analyze",
-    tags=["RRB Marks Analysis"]
-)
+# ==================================================
+# ROUTER
+# ==================================================
+
+router = APIRouter()
 
 
 # ==================================================
-# URL VALIDATION AND FETCHING
+# FETCH HTML FROM DIGIALM
 # ==================================================
 
-def fetch_html(url):
+def fetch_html(url: str):
+
+    # 1. URL VALIDATION
 
     parsed = urlparse(url)
 
     if parsed.scheme != "https":
-
         raise HTTPException(
             status_code=400,
             detail="Only HTTPS URLs are allowed."
         )
 
     if parsed.hostname != ALLOWED_HOST:
-
         raise HTTPException(
             status_code=400,
-            detail=f"Only {ALLOWED_HOST} URLs are supported."
+            detail="Invalid Digialm domain."
         )
 
-    try:
+    if parsed.username or parsed.password:
+        raise HTTPException(
+            status_code=400,
+            detail="URL credentials are not allowed."
+        )
 
+    # Normalize duplicate slashes in path.
+
+    clean_path = re.sub(r"/{2,}", "/", parsed.path)
+
+    clean_url = urlunparse((
+        parsed.scheme,
+        parsed.netloc,
+        clean_path,
+        parsed.params,
+        parsed.query,
+        ""
+    ))
+
+    # 2. DNS VALIDATION
+
+    try:
         addresses = socket.getaddrinfo(
-            parsed.hostname,
-            443,
+            ALLOWED_HOST,
+            None,
             type=socket.SOCK_STREAM
         )
 
-        for address in addresses:
+        ip_addresses = {
+            item[4][0]
+            for item in addresses
+        }
 
-            ip = ipaddress.ip_address(address[4][0])
+        if not ip_addresses:
+            raise HTTPException(
+                status_code=502,
+                detail="Could not resolve Digialm server."
+            )
 
-            if not ip.is_global:
-
+        for ip in ip_addresses:
+            if not ipaddress.ip_address(ip).is_global:
                 raise HTTPException(
                     status_code=400,
-                    detail="Invalid public server address."
+                    detail="Non-public server address rejected."
                 )
 
-        response = requests.get(
-            url,
-            headers=HEADERS,
+    except socket.gaierror:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not resolve Digialm domain."
+        )
+
+    # 3. REQUEST HEADERS
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/131.0.0.0 Safari/537.36"
+        ),
+        "Accept": (
+            "text/html,application/xhtml+xml,"
+            "application/xml;q=0.9,*/*;q=0.8"
+        ),
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": "https://rrb.digialm.com/"
+    }
+
+    session = requests.Session()
+    session.headers.update(headers)
+
+    try:
+
+        # 4. FETCH HTML
+
+        response = session.get(
+            clean_url,
             timeout=REQUEST_TIMEOUT,
             allow_redirects=False
         )
 
-        response.raise_for_status()
+        # 5. STATUS VALIDATION
+
+        if response.status_code != 200:
+
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "message": "Digialm server rejected request.",
+                    "upstream_status": response.status_code,
+                    "response_preview": response.text[:1000],
+                    "requested_url": clean_url
+                }
+            )
+
+        # 6. FILE SIZE VALIDATION
 
         if len(response.content) > MAX_FILE_SIZE:
-
             raise HTTPException(
                 status_code=413,
                 detail="HTML file exceeds 10 MB."
+            )
+
+        if not response.content:
+            raise HTTPException(
+                status_code=502,
+                detail="Digialm returned an empty response."
+            )
+
+        # 7. CONTENT TYPE VALIDATION
+
+        content_type = response.headers.get(
+            "Content-Type", ""
+        ).lower()
+
+        if "text/html" not in content_type:
+            raise HTTPException(
+                status_code=502,
+                detail="Digialm did not return an HTML document."
             )
 
         return response.content
@@ -104,11 +189,13 @@ def fetch_html(url):
         raise
 
     except requests.RequestException as error:
-
         raise HTTPException(
             status_code=502,
-            detail=f"Could not fetch answer key: {error}"
+            detail=f"Digialm connection failed: {str(error)}"
         )
+
+    finally:
+        session.close()
 
 
 # ==================================================
@@ -189,7 +276,6 @@ async def analyze_file(
     filename = file.filename or ""
 
     if not filename.lower().endswith((".html", ".htm")):
-
         raise HTTPException(
             status_code=400,
             detail="Only .html and .htm files are supported."
@@ -198,14 +284,12 @@ async def analyze_file(
     html = await file.read(MAX_FILE_SIZE + 1)
 
     if len(html) > MAX_FILE_SIZE:
-
         raise HTTPException(
             status_code=413,
             detail="Maximum file size is 10 MB."
         )
 
     if not html:
-
         raise HTTPException(
             status_code=400,
             detail="Uploaded HTML file is empty."
@@ -234,7 +318,6 @@ class HTMLRequest(BaseModel):
 def analyze_html(request: HTMLRequest):
 
     if len(request.html.encode("utf-8")) > MAX_FILE_SIZE:
-
         raise HTTPException(
             status_code=413,
             detail="HTML content exceeds 10 MB."
@@ -286,11 +369,8 @@ def download_csv(
     for question in questions:
 
         writer.writerow({
-
             key: question.get(key)
-
             for key in fields
-
         })
 
     content = io.BytesIO(
@@ -298,14 +378,10 @@ def download_csv(
     )
 
     return StreamingResponse(
-
         content,
-
         media_type="text/csv",
-
         headers={
             "Content-Disposition":
                 "attachment; filename=rrb_result.csv"
         }
-
     )
